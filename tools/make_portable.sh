@@ -13,7 +13,7 @@
 # it): glibc/libstdc++, graphics drivers, X11/Wayland/xkb, fonts, D-Bus, systemd,
 # GLib, PipeWire, ALSA, OpenSSL/GnuTLS/Kerberos and other base libraries.
 #
-# Uses only standard tools (cmake, ldd, cp, tar). Build on the oldest distro you
+# Uses only standard tools (cmake, ldd, patchelf, cp, tar). Build on the oldest distro you
 # want to support; the script prints the minimum glibc at the end.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -79,17 +79,47 @@ copy_deps() {
 }
 copy_deps "$OUT/bin/voxfx"
 find "$OUT/plugins" -name '*.so' | while read -r p; do copy_deps "$p"; done
-# libproxy loads its backend from a private dir next to itself.
-if [ -e "$OUT/lib/libproxy.so.1" ] && [ -d /usr/lib/x86_64-linux-gnu/libproxy ]; then
-    mkdir -p "$OUT/lib/libproxy"
-    cp -L /usr/lib/x86_64-linux-gnu/libproxy/*.so "$OUT/lib/libproxy/"
-    for b in "$OUT"/lib/libproxy/*.so; do copy_deps "$b"; done
-fi
 find "$OUT/lib" "$OUT/plugins" -name '*.so*' -exec strip --strip-unneeded {} + 2>/dev/null || true
+
+# Some distro libraries carry an absolute search path (e.g. Ubuntu's libproxy
+# points at /usr/lib/x86_64-linux-gnu/libproxy). A library with its own RUNPATH
+# ignores the executable's, so make every bundled library look next to itself.
+find "$OUT/lib" -maxdepth 1 -name '*.so*' -type f -exec patchelf --set-rpath '$ORIGIN' {} \;
+find "$OUT/plugins" -name '*.so' -type f -exec patchelf --set-rpath '$ORIGIN/../../lib' {} \;
 
 echo "==> checking"
 missing=$(LD_LIBRARY_PATH= ldd "$OUT/bin/voxfx" | grep "not found" || true)
 [ -z "$missing" ] || { echo "unresolved libraries:"; echo "$missing"; exit 1; }
+# Clean-room check: hide this machine's copies of everything we bundle (and its
+# Qt plugin dir), then make sure every bundled binary still resolves. This catches
+# libraries that only load because the build machine happens to have them.
+# Needs root + unshare (skipped otherwise).
+cleanroom_check() {
+    if [ "$(id -u)" != 0 ] || ! command -v unshare >/dev/null; then
+        echo "   (skipping clean-room check: needs root and unshare)"; return 0
+    fi
+    unshare -m bash -s "$OUT" /usr/lib/x86_64-linux-gnu $(ls "$OUT/lib") <<'EOS'
+set -e
+OUT=$1; SYS=$2; shift 2
+work=$(mktemp -d)
+mkdir "$work/orig" "$work/view"
+mount --bind "$SYS" "$work/orig"
+for f in "$work"/orig/*; do
+    n=$(basename "$f")
+    case " $* qt6 libproxy " in *" $n "*) continue ;; esac
+    ln -s "$f" "$work/view/$n"
+done
+mount --bind "$work/view" "$SYS"
+fail=0
+for f in "$OUT/bin/voxfx" $(find "$OUT/lib" "$OUT/plugins" -name '*.so*' -type f); do
+    if ldd "$f" 2>&1 | grep -q "not found"; then
+        echo "   $f:"; ldd "$f" | grep "not found"; fail=1
+    fi
+done
+exit $fail
+EOS
+}
+cleanroom_check || { echo "clean-room check failed: the bundle depends on files only this machine has"; exit 1; }
 qtcore=$(realpath "$(ldd "$OUT/bin/voxfx" | awk '/libQt6Core/ {print $3}')")
 case "$qtcore" in "$OUT"/lib/*) ;; *) echo "Qt is not loaded from the bundle ($qtcore)"; exit 1 ;; esac
 GLIBC=$( (find "$OUT/bin/voxfx" "$OUT/lib" "$OUT/plugins" -type f -name 'voxfx' -o -type f -name '*.so*' \
