@@ -22,4 +22,9 @@ sed "s|^Exec=.*|Exec=$DEST/voxfx|" "$DEST/share/applications/voxfx.desktop" \
     > "$HOME/.local/share/applications/voxfx.desktop"
 update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
 gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
-echo "Installed. Start voxfx from your app menu, or run: voxfx"
+# KDE (Bazzite's default desktop) normally notices new menu entries on its own;
+# rebuild its menu cache now so voxfx shows up immediately.
+for k in kbuildsycoca6 kbuildsycoca5; do
+    command -v "$k" >/dev/null 2>&1 && { "$k" >/dev/null 2>&1 || true; break; }
+done
+echo "Installed. voxfx is in your app menu (Multimedia / Sound & Video), or run: voxfx"
