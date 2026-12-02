@@ -25,6 +25,9 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(App& app, QWidget* parent = nullptr);
+    bool hasTray() const { return tray_ != nullptr; }
+    void askAboutAutostart(); // first-launch question (non-blocking)
+    void setAutostart(bool on);
 
 protected:
     void closeEvent(QCloseEvent* e) override;
@@ -87,6 +90,9 @@ private:
     QSystemTrayIcon* tray_ = nullptr;
     QAction* trayMute_ = nullptr;
     QAction* trayFx_ = nullptr;
+    QAction* trayAutostart_ = nullptr;
+    QAction* moreAutostart_ = nullptr;
+    int trayRetries_ = 0;
     bool quitting_ = false;
 };
 

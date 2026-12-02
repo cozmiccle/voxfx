@@ -20,6 +20,11 @@ for size in 256x256 64x64 scalable; do
 done
 sed "s|^Exec=.*|Exec=$DEST/voxfx|" "$DEST/share/applications/voxfx.desktop" \
     > "$HOME/.local/share/applications/voxfx.desktop"
+# If "start at login" was turned on from a copy elsewhere, point it here.
+AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/voxfx.desktop"
+if [ -f "$AUTOSTART" ]; then
+    sed -i "s|^Exec=.*|Exec=\"$DEST/voxfx\" --tray|" "$AUTOSTART"
+fi
 update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
 gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
 # KDE (Bazzite's default desktop) normally notices new menu entries on its own;

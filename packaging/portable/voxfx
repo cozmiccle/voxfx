@@ -6,10 +6,13 @@ HERE=$(dirname "$(readlink -f "$0")")
 unset QT_PLUGIN_PATH QML2_IMPORT_PATH QML_IMPORT_PATH
 # Native file dialogs through the desktop portal (works on KDE and GNOME).
 export QT_QPA_PLATFORMTHEME=xdgdesktopportal
-"$HERE/bin/voxfx" "$@"
-status=$?
-if [ $status -eq 127 ]; then
+# Lets voxfx point its "start at login" entry at this launcher.
+export VOXFX_LAUNCHER="$HERE/voxfx"
+# Missing system libraries? Say which, instead of a cryptic loader error.
+if ldd "$HERE/bin/voxfx" 2>/dev/null | grep -q "not found"; then
     echo "voxfx could not start. Missing system libraries:" >&2
     ldd "$HERE/bin/voxfx" | grep "not found" >&2
+    exit 127
 fi
-exit $status
+# exec: voxfx replaces this script, so it gets signals (e.g. on logout) directly.
+exec "$HERE/bin/voxfx" "$@"

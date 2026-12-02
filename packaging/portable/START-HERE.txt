@@ -25,6 +25,10 @@ FIRST RUN
 Closing the window keeps voxfx running in the tray so key bindings keep
 working. Quit from the tray icon.
 
+On first launch voxfx asks whether to start at login. If you say yes it
+starts hidden in the tray every time you log in, so pads and keys work right
+away. Change it any time: tray icon menu or the "⋯" menu -> Start at login.
+
 MACRO PADS / KEYBOARD / GAMEPAD BINDINGS (one-time setup)
 ---------------------------------------------------------
 voxfx reads these devices directly, so your user needs the "input" group.
@@ -48,7 +52,8 @@ WHERE YOUR STUFF IS
 -------------------
 Sounds, pictures, bindings:  ~/.local/share/voxfx/
 Settings:                    ~/.config/voxfx/
-Uninstall: ./uninstall.sh  (keeps your sounds and settings)
+Uninstall: ./uninstall.sh  (keeps your sounds and settings; also turns off
+start at login)
 
 PROBLEMS?
 ---------

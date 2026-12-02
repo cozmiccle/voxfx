@@ -48,6 +48,8 @@ effected voice mixed with any sound clips you trigger.
   page or a direct .mp3/.ogg/.wav link
 - **Scripting:** `voxfx ctl play "air horn"` etc. Bind these in your desktop's own shortcut settings
 - **Tray icon:** keeps running when the window is closed, so bindings keep working
+- **Start at login:** offered on first launch, toggle any time in the tray or ⋯ menu. voxfx
+  then starts hidden in the tray (`voxfx --tray`) via `~/.config/autostart/voxfx.desktop`
 - **Dark theme by default.** Switch to Light or "Follow desktop" at the bottom of the left panel
 
 ## Build
@@ -197,7 +199,16 @@ screenshots of the window, the record and edit dialogs, and a small window. `THE
 With `VOXFX_DEV=1` set, `voxfx ctl dev-screenshot <file>` (or `record:<file>`, `edit:<id>:<file>`,
 `size:<w>x<h>:<file>`) captures the UI, which helps when working on it headless.
 
-The end-to-end scripts need `pipewire`, `wireplumber`, `dbus-run-session` and `python3`.
+```bash
+tools/e2e_autostart.sh dist/voxfx-<version>-linux-x86_64.tar.gz
+```
+
+This tests the packaged build's start-at-login entry, single-instance handling (a second
+launch hands over instead of starting another copy) and clean shutdown on SIGTERM, which is
+what logging out sends.
+
+The end-to-end scripts need `pipewire`, `wireplumber`, `dbus-run-session` and `python3`
+(the autostart test also needs `desktop-file-validate`).
 
 Real-time rules in the audio callback (`Engine::Impl::process`): no locks, no allocation, no
 I/O. Commands come in through a lock-free queue, recordings leave through a lock-free ring

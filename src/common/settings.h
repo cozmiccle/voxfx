@@ -16,6 +16,7 @@ struct AppSettings {
     QString theme = "dark";     // "dark", "light" or "system"
     QString padLayout = "auto"; // "auto", "tiles" or "list"
     int padSize = 170;          // target pad width in px
+    bool askedAutostart = false; // first-launch "start at login?" question shown
 };
 
 void loadSettings(QSettings& s, Params& p, AppSettings& a);

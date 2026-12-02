@@ -7,6 +7,7 @@
 #include "ui/pad_grid.h"
 #include "ui/sound_dialogs.h"
 #include "ui/theme.h"
+#include "common/autostart.h"
 #include "dsp/rnnoise_wrap.h"
 
 #include <QAction>
@@ -25,6 +26,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
 #include <QScrollArea>
@@ -58,6 +60,15 @@ MainWindow::MainWindow(App& app, QWidget* parent) : QMainWindow(parent), app_(ap
     setMinimumSize(760, 480);
 
     buildTray();
+    if (!tray_) {
+        // At login the tray can appear a moment after apps start: keep checking.
+        auto* t = new QTimer(this);
+        connect(t, &QTimer::timeout, this, [this, t] {
+            if (!tray_) buildTray();
+            if (tray_ || ++trayRetries_ >= 15) { t->stop(); t->deleteLater(); }
+        });
+        t->start(1000);
+    }
     refreshMics();
     syncFromParams();
     rebuildPads();
@@ -413,6 +424,11 @@ QWidget* MainWindow::buildBoard() {
     auto* moreMenu = new QMenu(more);
     moreMenu->addAction("Bindings…", this, [this] { BindingsDialog(app_, this).exec(); });
     moreMenu->addAction("Input devices…", this, [this] { DevicesDialog(app_, this).exec(); });
+    moreMenu->addSeparator();
+    moreAutostart_ = moreMenu->addAction("Start at login (in the tray)");
+    moreAutostart_->setCheckable(true);
+    moreAutostart_->setChecked(autostart::isEnabled());
+    connect(moreAutostart_, &QAction::toggled, this, &MainWindow::setAutostart);
     more->setMenu(moreMenu);
 
     add_ = add;
@@ -618,6 +634,10 @@ void MainWindow::buildTray() {
     connect(trayFx_, &QAction::toggled, this, [this](bool on) { app_.engine().params().fxOn = on; syncFromParams(); });
     menu->addAction("Stop all sounds", this, [this] { app_.stopAll(); });
     menu->addAction("Release grabbed devices", this, [this] { app_.setGrabbedDevices({}); });
+    trayAutostart_ = menu->addAction("Start at login");
+    trayAutostart_->setCheckable(true);
+    trayAutostart_->setChecked(autostart::isEnabled());
+    connect(trayAutostart_, &QAction::toggled, this, &MainWindow::setAutostart);
     menu->addSeparator();
     menu->addAction("Quit", this, [this] { quitting_ = true; close(); });
     tray_->setContextMenu(menu);
@@ -625,6 +645,41 @@ void MainWindow::buildTray() {
         if (r == QSystemTrayIcon::Trigger) setVisible(!isVisible());
     });
     tray_->show();
+}
+
+void MainWindow::setAutostart(bool on) {
+    QString err;
+    if (!autostart::setEnabled(on, autostart::launchCommand(), &err)) {
+        statusBar()->showMessage("Couldn't change start at login: " + err, 8000);
+        on = autostart::isEnabled();
+    } else {
+        statusBar()->showMessage(on ? "voxfx will start in the tray when you log in."
+                                    : "voxfx won't start at login.", 6000);
+    }
+    for (QAction* a : {trayAutostart_, moreAutostart_})
+        if (a) { QSignalBlocker b(a); a->setChecked(on); }
+}
+
+void MainWindow::askAboutAutostart() {
+    app_.settings().askedAutostart = true;
+    app_.saveSettings();
+    if (autostart::isEnabled()) return;
+    auto* box = new QMessageBox(this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setWindowTitle("Start voxfx at login?");
+    box->setIconPixmap(QIcon(":/voxfx.png").pixmap(64, 64));
+    box->setText("<b>Start voxfx when you log in?</b>");
+    box->setInformativeText(
+        "It starts quietly in the system tray, so your soundboard keys, pads and "
+        "voxfx Mic work straight away without opening the window.<br><br>"
+        "You can change this any time in the tray menu or the ⋯ menu.");
+    QPushButton* yes = box->addButton("Start at login", QMessageBox::AcceptRole);
+    box->addButton("Not now", QMessageBox::RejectRole);
+    box->setDefaultButton(yes);
+    connect(box, &QMessageBox::buttonClicked, this, [this, yes](QAbstractButton* b) {
+        if (b == yes) setAutostart(true);
+    });
+    box->open();
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {

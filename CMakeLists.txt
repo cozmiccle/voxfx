@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(voxfx VERSION 0.2.0 LANGUAGES CXX)
+project(voxfx VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -44,6 +44,7 @@ add_library(voxfx_core STATIC
   src/sources/link_importer.cpp
   src/sources/library.cpp
   src/common/settings.cpp
+  src/common/autostart.cpp
 )
 target_include_directories(voxfx_core PUBLIC src)
 target_link_libraries(voxfx_core PUBLIC
@@ -108,6 +109,7 @@ if(VOXFX_BUILD_TESTS)
     tests/test_clip_loader.cpp
     tests/test_recorder.cpp
     tests/test_render.cpp
+    tests/test_autostart.cpp
   )
   target_link_libraries(voxfx_tests PRIVATE voxfx_core Catch2::Catch2WithMain)
   target_compile_definitions(voxfx_tests PRIVATE

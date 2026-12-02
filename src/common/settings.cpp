@@ -32,6 +32,7 @@ void loadSettings(QSettings& s, Params& p, AppSettings& a) {
     a.theme = s.value("ui/theme", "dark").toString();
     a.padLayout = s.value("ui/padLayout", "auto").toString();
     a.padSize = s.value("ui/padSize", 170).toInt();
+    a.askedAutostart = s.value("ui/askedAutostart", false).toBool();
 }
 
 void saveSettings(QSettings& s, const Params& p, const AppSettings& a) {
@@ -57,6 +58,7 @@ void saveSettings(QSettings& s, const Params& p, const AppSettings& a) {
     s.setValue("ui/theme", a.theme);
     s.setValue("ui/padLayout", a.padLayout);
     s.setValue("ui/padSize", a.padSize);
+    s.setValue("ui/askedAutostart", a.askedAutostart);
 }
 
 } // namespace vfx
