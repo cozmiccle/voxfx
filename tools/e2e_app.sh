@@ -39,6 +39,26 @@ tone(f"{d}/sounds/airhorn.wav", 1320, 1.5)
 tone(f"{d}/sounds/boing.wav", 330, 0.8)
 tone(f"{d}/sounds/drumroll.wav", 90, 6.0)
 tone(f"{work}/voice.wav", 220, 12, 6000, 48000)  # fake voice for the mic
+def speechy(path, rate=44100):
+    # Speech-like test clip for the waveform editor: leading silence, syllable
+    # bursts of varying loudness with short gaps, then a slow fade-out tail.
+    import random
+    random.seed(7)
+    out, t = [], 0.0
+    sylls = [(0.4, 0.0), (0.18, 0.9), (0.05, 0.0), (0.22, 0.6), (0.15, 1.0), (0.12, 0.0),
+             (0.25, 0.45), (0.2, 0.8), (0.3, 0.0), (0.35, 0.7), (0.9, -1)]  # (secs, level); -1 = fade
+    for secs, level in sylls:
+        n = int(secs * rate)
+        for i in range(n):
+            x = i / rate
+            env = math.sin(math.pi * i / n) if level > 0 else (0 if level == 0 else 0.7 * math.exp(-4 * x))
+            amp = level if level > 0 else 1.0
+            v = amp * env * (0.6 * math.sin(2 * math.pi * 180 * (t + x)) + 0.4 * (random.random() * 2 - 1))
+            out.append(int(max(-1, min(1, v)) * 20000))
+        t += secs
+    w = wave.open(path, "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+    w.writeframes(struct.pack("<%dh" % len(out), *out))
+speechy(f"{d}/sounds/speechy.wav")
 bmp(f"{d}/images/horn.bmp", 96, 96, lambda x, y: (40 + y, 90 + x, 200))  # BGR gradient
 sounds = [
     {"id": "a1", "title": "Air horn", "file": "airhorn.wav", "image": "horn.bmp", "mode": "restart"},
@@ -48,6 +68,8 @@ sounds = [
     {"id": "d4", "title": "Sad trombone", "file": "boing.wav", "mode": "restart"},
     {"id": "e5", "title": "Applause", "file": "airhorn.wav", "mode": "loop", "trimDb": -3},
     # trimmed, 2x tape speed (1320 Hz -> 2640 Hz), -6 dB: checks render settings reach playback
+    {"id": "g7", "title": "Hello there", "file": "speechy.wav", "mode": "restart",
+     "trimStart": 0.33, "trimEnd": 3.0},
     {"id": "f6", "title": "Fast horn", "file": "airhorn.wav", "mode": "restart",
      "trimStart": 0.2, "trimEnd": 1.3, "speed": 2.0, "keepPitch": False, "volumeDb": -6},
 ]
@@ -101,7 +123,7 @@ ctl list | tail -1
 ctl dev-screenshot "$SHOT_DIR/voxfx-screenshot.png"
 ctl dev-screenshot "record:$SHOT_DIR/voxfx-record-dialog.png"
 sleep 0.8
-ctl dev-screenshot "edit:f6:$SHOT_DIR/voxfx-edit-dialog.png"
+ctl dev-screenshot "edit:g7:$SHOT_DIR/voxfx-edit-dialog.png"
 sleep 0.8
 ctl dev-screenshot "size:780x520:$SHOT_DIR/voxfx-small.png"
 sleep 0.6

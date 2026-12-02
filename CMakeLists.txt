@@ -35,6 +35,7 @@ add_library(voxfx_core STATIC
   src/sfx/clip_loader.cpp
   src/sfx/voice_pool.cpp
   src/sfx/recorder.cpp
+  src/sfx/waveform.cpp
   src/engine/engine.cpp
   src/input/binding_manager.cpp
   src/input/evdev_backend.cpp

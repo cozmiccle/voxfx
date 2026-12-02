@@ -300,8 +300,18 @@ SoundDialog::SoundDialog(App& app, const QString& id, QWidget* parent) : QDialog
     trimInfo_ = new QLabel;
     trimInfo_->setObjectName("dimText");
     auto* resetTrim = new QPushButton("Reset trim");
+    auto* zoomTrim = new QPushButton("Zoom to trim");
+    zoomTrim->setToolTip("Zoom in around the kept part for fine-tuning (mouse wheel zooms too)");
+    auto* showAll = new QPushButton("Show all");
     trimRow->addWidget(trimInfo_, 1);
+    trimRow->addWidget(zoomTrim);
+    trimRow->addWidget(showAll);
     trimRow->addWidget(resetTrim);
+    connect(zoomTrim, &QPushButton::clicked, this, [this] {
+        const double pad = std::max(0.05, (wave_->end() - wave_->start()) * 0.08);
+        wave_->setView(wave_->start() - pad, wave_->end() + pad);
+    });
+    connect(showAll, &QPushButton::clicked, this, [this] { wave_->zoomToFit(); });
     tl->addLayout(trimRow);
     lay->addWidget(trimBox);
 

@@ -4,7 +4,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <memory>
 
 using namespace vfx;
 
@@ -118,4 +120,36 @@ TEST_CASE("absurd settings are refused or clamped") {
     s.end = 50.0001; // too short: at least 10 ms kept
     REQUIRE(renderClip(src, s, c).ok);
     REQUIRE(c.frames() >= size_t(kClipRate / 100));
+}
+
+#include "sfx/waveform.h"
+
+TEST_CASE("waveform levels show where sound starts, stops and fades") {
+    // 0.5 s silence, 1 s loud tone, 0.5 s silence, 1 s tone fading to -40 dB.
+    auto src = std::make_shared<AudioData>();
+    const size_t R = kClipRate;
+    for (size_t i = 0; i < 3 * R; ++i) {
+        double t = double(i) / R;
+        float env = t < 0.5 ? 0.f : t < 1.5 ? 1.f : t < 2.0 ? 0.f : float(std::pow(10.0, -2.0 * (t - 2.0)));
+        src->left.push_back(0.5f * env * float(std::sin(2 * M_PI * 200 * t)));
+    }
+    src->right = src->left;
+    WaveformData w(src);
+    REQUIRE(w.seconds() == Catch::Approx(3.0));
+    REQUIRE(w.maxPeak() == Catch::Approx(0.5).margin(0.01));
+
+    WaveLevels lv;
+    w.levels(0, 3.0, 300, lv); // 10 ms per column (block summaries)
+    auto at = [&](double t) { return lv.peak[size_t(t * 100)]; };
+    REQUIRE(at(0.25) == 0.f);                                  // leading silence
+    REQUIRE(at(1.0) == Catch::Approx(0.5).margin(0.01));       // tone
+    REQUIRE(at(1.75) == 0.f);                                  // gap
+    REQUIRE(at(2.95) > 0.f);                                   // quiet tail still there...
+    REQUIRE(20 * std::log10(at(2.95) / 0.5) == Catch::Approx(-38).margin(2)); // ...at about -38 dB, above the -48 dB display floor
+    REQUIRE(lv.rms[100] == Catch::Approx(0.5 / std::sqrt(2.0)).margin(0.02));
+
+    // Zoomed in to 20 ms over 400 columns: reads samples directly, same answer.
+    w.levels(1.0, 1.02, 400, lv);
+    float pk = *std::max_element(lv.peak.begin(), lv.peak.end());
+    REQUIRE(pk == Catch::Approx(0.5).margin(0.01));
 }

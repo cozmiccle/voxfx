@@ -24,7 +24,9 @@ effected voice mixed with any sound clips you trigger.
   and image
 - **Sound editor** (right-click → Edit), all non-destructive: the file is never changed, and
   "Reset" brings the original back at any time
-  - **Trim:** drag start/end handles on the waveform
+  - **Trim:** drag start/end handles on the waveform. It's drawn on a loudness (dB) scale
+    so quiet starts and fade-outs stay visible; the mouse wheel zooms around the pointer,
+    Shift+wheel scrolls, double-click shows it all, and "Zoom to trim" fine-tunes the edges
   - **Speed:** 0.1× to 5×. Pitch stays the same (time-stretch), or tick "Pitch follows speed"
     for tape style
   - **Volume** per sound (−30 to +12 dB), on top of automatic loudness levelling
