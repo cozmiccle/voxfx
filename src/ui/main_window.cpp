@@ -501,8 +501,13 @@ void MainWindow::rebuildPads() {
             if (b.bank == bank || (b.bank == -1 && p.keys.isEmpty()))
                 p.keys = QString::fromStdString(modsToString(b.mods) + (b.controlLabel.empty() ? b.control : b.controlLabel))
                              .replace("KEY_", "");
-        p.mode = e.mode == PlayMode::Hold ? "hold" : e.mode == PlayMode::ToggleLoop ? "loop"
-               : e.mode == PlayMode::Overlap ? "layer" : "";
+        QStringList tags;
+        if (e.mode != PlayMode::Restart)
+            tags << (e.mode == PlayMode::Hold ? "hold" : e.mode == PlayMode::ToggleLoop ? "loop" : "layer");
+        if (e.render.speed != 1.0) tags << QString::number(e.render.speed, 'g', 3) + "×";
+        if (e.render.start > 0 || e.render.end > 0) tags << "✂";
+        if (e.volumeDb != 0.f) tags << QString("%1%2 dB").arg(e.volumeDb > 0 ? "+" : "").arg(e.volumeDb);
+        p.mode = tags.join(" · ");
         p.problem = app_.loadState(e.id);
         p.tooltip = e.title + "\n" + app_.clipInfo(e.id);
         if (!e.sourceUrl.isEmpty()) p.tooltip += "\nFrom: " + e.sourceUrl;
@@ -525,7 +530,7 @@ void MainWindow::padMenu(const QString& id, const QPoint& globalPos) {
     SoundEntry* e = app_.library().find(id);
     if (!e) return;
     QMenu menu;
-    menu.addAction("Edit name, image, volume…", this, [this, id] { SoundDialog(app_, id, this).exec(); });
+    menu.addAction("Edit (name, image, trim, speed, volume)…", this, [this, id] { SoundDialog(app_, id, this).exec(); });
     menu.addAction("Preview (only you hear it)", this, [this, id] { app_.previewSound(id); });
     menu.addSeparator();
     menu.addAction("Bind key / pad / button…", this, [this, id] { bindSound(id); });

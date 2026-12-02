@@ -3,6 +3,7 @@
 // as one JSON file (~/.local/share/voxfx/library.json). Audio files live in
 // ~/.local/share/voxfx/sounds/.
 #include "common/types.h"
+#include "sfx/clip.h"
 
 #include <QJsonArray>
 #include <QString>
@@ -17,8 +18,9 @@ struct SoundEntry {
     QString source;    // "local", "myinstants", "voicemod", "web"
     QString sourceUrl;
     QString image;     // absolute path to a small PNG in images/, or empty
-    float trimDb = 0.f;
+    float volumeDb = 0.f;     // the sound's own volume
     PlayMode mode = PlayMode::Restart;
+    RenderSettings render;    // trim + speed (non-destructive)
 };
 
 const char* playModeName(PlayMode m);

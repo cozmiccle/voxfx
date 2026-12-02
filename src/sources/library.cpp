@@ -7,6 +7,8 @@
 #include <QSaveFile>
 #include <QUuid>
 
+#include <algorithm>
+
 namespace vfx {
 
 const char* playModeName(PlayMode m) {
@@ -54,7 +56,12 @@ bool Library::load(QString* error) {
         e.sourceUrl = o["sourceUrl"].toString();
         e.image = o["image"].toString();
         if (!e.image.isEmpty() && QDir::isRelativePath(e.image)) e.image = QDir(imagesDir()).filePath(e.image);
-        e.trimDb = float(o["trimDb"].toDouble(0));
+        // "trimDb" is the 0.1.x name of the volume setting.
+        e.volumeDb = float(o.contains("volumeDb") ? o["volumeDb"].toDouble(0) : o["trimDb"].toDouble(0));
+        e.render.start = std::max(0.0, o["trimStart"].toDouble(0));
+        e.render.end = std::max(0.0, o["trimEnd"].toDouble(0));
+        e.render.speed = std::clamp(o["speed"].toDouble(1.0), kMinSpeed, kMaxSpeed);
+        e.render.keepPitch = o["keepPitch"].toBool(true);
         e.mode = playModeFromName(o["mode"].toString());
         if (!e.id.isEmpty()) sounds_.push_back(e);
     }
@@ -77,7 +84,11 @@ bool Library::save(QString* error) const {
             QString ri = QDir(imagesDir()).relativeFilePath(e.image);
             o["image"] = ri.startsWith("..") ? e.image : ri;
         }
-        o["trimDb"] = double(e.trimDb);
+        o["volumeDb"] = double(e.volumeDb);
+        o["trimStart"] = e.render.start;
+        o["trimEnd"] = e.render.end;
+        o["speed"] = e.render.speed;
+        o["keepPitch"] = e.render.keepPitch;
         o["mode"] = playModeName(e.mode);
         arr.append(o);
     }

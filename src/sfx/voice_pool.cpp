@@ -78,7 +78,7 @@ int VoicePool::render(float* L, float* R, float* pL, float* pR, int n) {
         if (bank_.get(v.slot) != v.clip) { v.clip = nullptr; continue; }
         const Clip& c = *v.clip;
         const size_t frames = c.frames();
-        const float g = v.gain * c.normGain * c.trimGain.load(std::memory_order_relaxed);
+        const float g = v.gain * c.normGain * c.userGain.load(std::memory_order_relaxed);
         float* outL = v.preview ? pL : L;
         float* outR = v.preview ? pR : R;
         for (int i = 0; i < n; ++i) {

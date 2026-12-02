@@ -144,37 +144,63 @@ void App::importLink(const QString& url) { importer_.import(url); }
 
 void App::loadSound(const SoundEntry& e) {
     auto& l = clips_[e.id];
+    l.source.reset(); // force a fresh decode (e.g. the file changed)
+    render(e.id);
+}
+
+// Decodes the file if needed, renders it with the sound's trim/speed settings
+// on a worker thread, then publishes it. Requests are numbered so a slow,
+// outdated render never replaces a newer one.
+void App::render(const QString& id) {
+    const SoundEntry* e = library_.find(id);
+    if (!e) return;
+    auto& l = clips_[id];
     l.loading = true;
     l.error.clear();
-    const QString id = e.id, file = e.file;
-    QThreadPool::globalInstance()->start([this, id, file] {
-        auto* clip = new Clip;
-        LoadResult r = loadClip(file.toStdString(), *clip);
+    const uint64_t gen = ++l.gen;
+    const QString file = e->file;
+    const RenderSettings settings = e->render;
+    std::shared_ptr<const AudioData> src = l.source;
+    QThreadPool::globalInstance()->start([this, id, gen, file, settings, src]() mutable {
+        LoadResult r;
+        if (!src) {
+            auto decoded = std::make_shared<AudioData>();
+            r = decodeAudio(file.toStdString(), *decoded);
+            if (r.ok) src = std::move(decoded);
+        }
+        Clip* clip = nullptr;
+        if (src) {
+            clip = new Clip;
+            r = renderClip(*src, settings, *clip);
+            if (!r.ok) { delete clip; clip = nullptr; }
+        }
         QString err = r.ok ? QString() : QString::fromStdString(r.error);
-        if (!r.ok) { delete clip; clip = nullptr; }
-        QMetaObject::invokeMethod(this, [this, id, clip, err] { publish(id, clip, err); },
+        QMetaObject::invokeMethod(this, [this, id, gen, src, clip, err] { publish(id, gen, src, clip, err); },
                                   Qt::QueuedConnection);
     });
 }
 
-void App::publish(const QString& id, Clip* clipRaw, const QString& error) {
+void App::publish(const QString& id, uint64_t gen, std::shared_ptr<const AudioData> src, Clip* clipRaw,
+                  const QString& error) {
     std::unique_ptr<Clip> clip(clipRaw);
     SoundEntry* e = library_.find(id);
-    if (!e) return; // removed while loading
-    retire(id);     // replace any previous version
+    if (!e) return;                       // removed while loading
     auto& l = clips_[id];
+    if (src) l.source = std::move(src);   // keep the decode even if this render is stale
+    if (gen != l.gen) return;             // a newer render is on its way
     l.loading = false;
     l.error = error;
-    if (clip && !freeSlots_.empty()) {
-        clip->trimGain.store(dbToLin(e->trimDb));
-        l.slot = freeSlots_.back();
-        freeSlots_.pop_back();
-        l.clip = std::move(clip);
-        engine_.bank().entries[l.slot].store(l.clip.get(), std::memory_order_release);
+    if (!clip) { emit soundsChanged(); return; } // keep playing the previous version, show the error
+    retire(id);                           // replace the previous version
+    if (freeSlots_.empty()) { l.error = "too many sounds loaded"; emit soundsChanged(); return; }
+    clip->userGain.store(dbToLin(e->volumeDb));
+    l.slot = freeSlots_.back();
+    freeSlots_.pop_back();
+    l.clip = std::move(clip);
+    engine_.bank().entries[l.slot].store(l.clip.get(), std::memory_order_release);
+    {
         std::lock_guard lk(slotMx_);
         slotById_[id.toStdString()] = {l.slot, e->mode};
-    } else if (clip) {
-        l.error = "too many sounds loaded";
     }
     emit soundsChanged();
 }
@@ -216,13 +242,66 @@ void App::removeSound(const QString& id) {
     emit bindingsChanged();
 }
 
-void App::setTrim(const QString& id, float db) {
+void App::setVolume(const QString& id, float db) {
     SoundEntry* e = library_.find(id);
     if (!e) return;
-    e->trimDb = db;
+    e->volumeDb = db;
     auto it = clips_.find(id);
-    if (it != clips_.end() && it->second.clip) it->second.clip->trimGain.store(dbToLin(db));
+    if (it != clips_.end() && it->second.clip) it->second.clip->userGain.store(dbToLin(db));
     saveLibrary();
+    emit soundsChanged();
+}
+
+void App::setRender(const QString& id, const RenderSettings& r) {
+    SoundEntry* e = library_.find(id);
+    if (!e) return;
+    e->render = r;
+    saveLibrary();
+    render(id);
+    emit soundsChanged();
+}
+
+std::shared_ptr<const AudioData> App::source(const QString& id) const {
+    auto it = clips_.find(id);
+    return it == clips_.end() ? nullptr : it->second.source;
+}
+
+void App::previewRender(const QString& id, const RenderSettings& r, float volumeDb) {
+    auto src = source(id);
+    if (!src) { emit message("Still loading that sound…"); return; }
+    const QString key = QString("render:%1:%2:%3:%4:%5").arg(id).arg(r.start).arg(r.end).arg(r.speed).arg(r.keepPitch);
+    const float gain = dbToLin(volumeDb);
+    if (key == previewPath_ && previewClip_) { installPreview(nullptr, key, gain); return; }
+    const uint64_t gen = ++previewGen_;
+    previewPath_ = key;
+    QThreadPool::globalInstance()->start([this, src, r, key, gen, gain] {
+        auto* clip = new Clip;
+        LoadResult res = renderClip(*src, r, *clip);
+        QString err = res.ok ? QString() : QString::fromStdString(res.error);
+        QMetaObject::invokeMethod(this, [this, clip, key, gen, gain, err] {
+            if (gen != previewGen_) { delete clip; return; }
+            if (!err.isEmpty()) { delete clip; previewPath_.clear(); emit message(err); return; }
+            installPreview(clip, key, gain);
+        }, Qt::QueuedConnection);
+    });
+}
+
+// Puts a clip in the reserved preview slot (nullptr: keep the current one) and
+// plays it to the headphones only.
+void App::installPreview(Clip* clipRaw, const QString& key, float gain) {
+    if (clipRaw) {
+        if (previewClip_) {
+            engine_.bank().entries[kPreviewSlot].store(nullptr, std::memory_order_release);
+            graveyard_.push_back({std::move(previewClip_), kPreviewSlot,
+                                  engine_.meters().cycles.load() + 2, false});
+        }
+        previewClip_.reset(clipRaw);
+        previewPath_ = key;
+        engine_.bank().entries[kPreviewSlot].store(previewClip_.get(), std::memory_order_release);
+    }
+    Command c{Command::Play, PlayMode::Restart, int16_t(kPreviewSlot), gain};
+    c.preview = true;
+    engine_.send(c);
 }
 
 void App::setMode(const QString& id, PlayMode m) {
@@ -257,7 +336,8 @@ void App::stopAll() { engine_.send({Command::StopAll}); }
 QString App::loadState(const QString& id) const {
     auto it = clips_.find(id);
     if (it == clips_.end()) return "not loaded";
-    if (it->second.loading) return "loading…";
+    // Re-rendering after an edit: the previous version keeps playing meanwhile.
+    if (it->second.loading) return it->second.clip ? QString() : QString("loading…");
     return it->second.error;
 }
 
@@ -369,28 +449,15 @@ QString App::stopRecording(QString* error, bool trim) {
 }
 
 void App::previewFile(const QString& path) {
-    auto play = [this] {
-        Command c{Command::Play, PlayMode::Restart, int16_t(kPreviewSlot), 1.f};
-        c.preview = true;
-        engine_.send(c);
-    };
-    if (path == previewPath_ && previewClip_) { play(); return; }
-    // Retire the previous preview clip (slot stays reserved).
-    if (previewClip_) {
-        engine_.bank().entries[kPreviewSlot].store(nullptr, std::memory_order_release);
-        graveyard_.push_back({std::move(previewClip_), kPreviewSlot,
-                              engine_.meters().cycles.load() + 2, false});
-    }
+    if (path == previewPath_ && previewClip_) { installPreview(nullptr, path, 1.f); return; }
+    const uint64_t gen = ++previewGen_;
     previewPath_ = path;
-    QThreadPool::globalInstance()->start([this, path, play] {
+    QThreadPool::globalInstance()->start([this, path, gen] {
         auto* clip = new Clip;
         LoadResult r = loadClip(path.toStdString(), *clip);
-        QMetaObject::invokeMethod(this, [this, path, clip, ok = r.ok, play] {
-            std::unique_ptr<Clip> c(clip);
-            if (!ok || path != previewPath_) return; // failed or superseded
-            previewClip_ = std::move(c);
-            engine_.bank().entries[kPreviewSlot].store(previewClip_.get(), std::memory_order_release);
-            play();
+        QMetaObject::invokeMethod(this, [this, path, clip, gen, ok = r.ok] {
+            if (!ok || gen != previewGen_) { delete clip; return; } // failed or superseded
+            installPreview(clip, path, 1.f);
         }, Qt::QueuedConnection);
     });
 }

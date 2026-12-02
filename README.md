@@ -16,12 +16,19 @@ effected voice mixed with any sound clips you trigger.
 - **Voice presets:** Deep, Chipmunk, Robot, Radio, Cave
 - **Soundboard:**
   - every clip is loudness-normalised (−18 LUFS, −1 dBTP), so no clip is painfully loud
-  - per-sound trim
+  - per-sound volume, trim and speed (see the sound editor below)
   - your voice ducks automatically while sounds play
   - play modes: once, layer, hold-to-play, loop
 - **Record new sounds:** **● Record** captures your voice as others hear it (cleanup + voice
   effect, no soundboard), trims silence, and lets you preview it before saving it with a name
   and image
+- **Sound editor** (right-click → Edit), all non-destructive: the file is never changed, and
+  "Reset" brings the original back at any time
+  - **Trim:** drag start/end handles on the waveform
+  - **Speed:** 0.1× to 5×. Pitch stays the same (time-stretch), or tick "Pitch follows speed"
+    for tape style
+  - **Volume** per sound (−30 to +12 dB), on top of automatic loudness levelling
+  - **Preview** your edits in your headphones (Space) before saving
 - **Pads with pictures:** give any sound an image (Edit…, or drop an image file onto its pad).
   Pads show the image on top (**Tiles**) or beside the name (**List**); **Auto** picks by pad
   size, and the size slider resizes them
@@ -148,8 +155,9 @@ Code layout:
 
 ```
 src/engine/   PipeWire graph: virtual mic, processing node, links (engine.cpp)
-src/dsp/      filters, gate, compressor, limiter, pitch/robot/radio/reverb, RNNoise wrapper
-src/sfx/      clip decoding + loudness normalisation, real-time voice pool, recorder
+src/dsp/      filters, gate, compressor, limiter, pitch/robot/radio/reverb, RNNoise wrapper,
+              WSOLA time-stretch
+src/sfx/      decoding, rendering (trim/speed/loudness), real-time voice pool, recorder
 src/input/    evdev (keys/macro pads/gamepads), ALSA MIDI, binding manager
 src/sources/  library (JSON), link resolver + importer
 src/ui/       Qt widgets (pad_grid: custom pads; theme: palettes + style sheet);

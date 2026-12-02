@@ -45,7 +45,15 @@ public:
     void importFiles(const QStringList& paths);
     void importLink(const QString& url);
     void removeSound(const QString& id);
-    void setTrim(const QString& id, float db);
+    void setVolume(const QString& id, float db);
+    // Trim + speed. Non-destructive: re-renders the playback version from the
+    // decoded original in the background; the file is never touched.
+    void setRender(const QString& id, const RenderSettings& r);
+    // Decoded original audio (for the waveform editor); null while loading.
+    std::shared_ptr<const AudioData> source(const QString& id) const;
+    // Renders with unsaved settings and plays it in your headphones only.
+    void previewRender(const QString& id, const RenderSettings& r, float volumeDb);
+    int previewSlot() const { return kPreviewSlot; }
     void setMode(const QString& id, PlayMode m);
     void pressSound(const QString& id, float gain = 1.f);
     void releaseSound(const QString& id);
@@ -88,13 +96,18 @@ signals:
 
 private:
     struct Loaded {
+        std::shared_ptr<const AudioData> source;
+        uint64_t gen = 0;            // newest render request; older results are dropped
         std::unique_ptr<Clip> clip;
         int slot = -1;
         bool loading = false;
         QString error;
     };
     void loadSound(const SoundEntry& e);
-    void publish(const QString& id, Clip* clip, const QString& error);
+    void render(const QString& id);
+    void publish(const QString& id, uint64_t gen, std::shared_ptr<const AudioData> src, Clip* clip,
+                 const QString& error);
+    void installPreview(Clip* clip, const QString& key, float gain);
     void retire(const QString& id);
     void reap();
     void dispatch(const Binding& b, const InputEvent& ev);
@@ -129,7 +142,8 @@ private:
     // Reserved slot for previewing files that aren't in the library yet.
     static constexpr int kPreviewSlot = kMaxClipSlots - 1;
     std::unique_ptr<Clip> previewClip_;
-    QString previewPath_;
+    QString previewPath_;       // what the preview slot currently holds (file path or render key)
+    uint64_t previewGen_ = 0;
     QString recPath_;
 };
 

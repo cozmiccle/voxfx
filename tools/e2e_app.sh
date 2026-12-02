@@ -46,7 +46,10 @@ sounds = [
      "sourceUrl": "https://www.myinstants.com/en/instant/example/", "mode": "overlap"},
     {"id": "c3", "title": "Drum roll", "file": "drumroll.wav", "mode": "hold"},
     {"id": "d4", "title": "Sad trombone", "file": "boing.wav", "mode": "restart"},
-    {"id": "e5", "title": "Applause", "file": "airhorn.wav", "mode": "loop"},
+    {"id": "e5", "title": "Applause", "file": "airhorn.wav", "mode": "loop", "trimDb": -3},
+    # trimmed, 2x tape speed (1320 Hz -> 2640 Hz), -6 dB: checks render settings reach playback
+    {"id": "f6", "title": "Fast horn", "file": "airhorn.wav", "mode": "restart",
+     "trimStart": 0.2, "trimEnd": 1.3, "speed": 2.0, "keepPitch": False, "volumeDb": -6},
 ]
 bindings = [
     {"device": "evdev:1234:5678:Macro Pad", "deviceLabel": "Macro Pad", "control": "key:183",
@@ -91,24 +94,26 @@ ctl dev-screenshot "$SHOT_DIR/voxfx-playing.png"
 sleep 1.2
 T_TAKE=$(now); ctl play "My take"
 sleep 2.6
+T_FAST=$(now); ctl play "Fast horn"
+sleep 1.0
 kill -INT $REC; sleep 0.5
 ctl list | tail -1
 ctl dev-screenshot "$SHOT_DIR/voxfx-screenshot.png"
 ctl dev-screenshot "record:$SHOT_DIR/voxfx-record-dialog.png"
 sleep 0.8
-ctl dev-screenshot "edit:a1:$SHOT_DIR/voxfx-edit-dialog.png"
+ctl dev-screenshot "edit:f6:$SHOT_DIR/voxfx-edit-dialog.png"
 sleep 0.8
 ctl dev-screenshot "size:780x520:$SHOT_DIR/voxfx-small.png"
 sleep 0.6
 kill $APP; wait $APP 2>/dev/null || true
-echo "$T_REC $T_HORN $T_TAKE" > "$WORK/times"
+echo "$T_REC $T_HORN $T_TAKE $T_FAST" > "$WORK/times"
 echo "--- app log:"; grep -v propagateSizeHints "$WORK/app.log" || true
 EOS
 
 python3 - "$WORK/heard.wav" $(cat "$WORK/times") <<'EOF'
 import math, struct, sys, wave
 w = wave.open(sys.argv[1]); rate = w.getframerate(); n = w.getnframes()
-t_rec, t_horn, t_take = map(float, sys.argv[2:5])
+t_rec, t_horn, t_take, t_fast = map(float, sys.argv[2:6])
 left = struct.unpack("<%dh" % (n * w.getnchannels()), w.readframes(n))[0::w.getnchannels()]
 def level(freq, start, secs):
     seg = left[max(0, int(start * rate)):int((start + secs) * rate)]
@@ -121,8 +126,11 @@ def best(freq, start, secs, step=0.1, win=0.3):
 horn = best(1320, t_horn - t_rec, 1.2)
 gap = best(220, t_horn - t_rec + 0.1, (t_take - t_horn) - 0.2)   # voice stopped, take not yet played
 take = best(220, t_take - t_rec, 1.8)
+fast = best(2640, t_fast - t_rec, 0.9)          # 2x tape speed: one octave up
+fast_orig = best(1320, t_fast - t_rec, 0.9)     # the unshifted tone shouldn't be there
 print(f"--- heard on voxfx Mic: air horn {horn:.1f} dBFS | 220 Hz before take {gap:.1f} dBFS | recorded take {take:.1f} dBFS")
-ok = horn > -40 and take > -40 and gap < take - 20
+print(f"--- fast horn (2x): 2640 Hz {fast:.1f} dBFS, 1320 Hz {fast_orig:.1f} dBFS")
+ok = horn > -40 and take > -40 and gap < take - 20 and fast > -40 and fast_orig < fast - 20
 print("APP E2E PASS" if ok else "APP E2E FAIL")
 sys.exit(0 if ok else 1)
 EOF

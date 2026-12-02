@@ -1,5 +1,6 @@
 #pragma once
 #include "common/types.h"
+#include "sfx/clip.h"
 
 #include <QDialog>
 
@@ -82,7 +83,8 @@ private:
     QString take_; // recorded file waiting to be saved
 };
 
-// Name, image, volume and play mode of an existing sound.
+// Sound editor: name, image, trim (waveform), speed, volume, play mode.
+// Everything is non-destructive; "Reset" brings back the original at any time.
 class SoundDialog : public QDialog {
     Q_OBJECT
 public:
@@ -90,12 +92,25 @@ public:
     void accept() override;
 
 private:
+    RenderSettings settings() const;
+    void setSpeed(double s);
+    void updateLabels();
+    void tick();
+
     App& app_;
     QString id_;
     QLineEdit* name_;
     ImagePicker* image_;
-    QSlider* trim_;
+    class WaveformView* wave_;
+    QLabel* trimInfo_;
+    QSlider* speed_;
+    QLabel* speedVal_;
+    QCheckBox* pitch_;
+    QSlider* volume_;
+    QLabel* volumeVal_;
     QComboBox* mode_;
+    QTimer* timer_;
+    double previewStart_ = 0, previewEnd_ = 0; // region the running preview plays
 };
 
 } // namespace vfx

@@ -2,6 +2,7 @@
 
 #include "app.h"
 #include "ui/theme.h"
+#include "ui/waveform_view.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -11,6 +12,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QImageReader>
 #include <QLabel>
@@ -262,26 +264,82 @@ void RecordDialog::reject() {
 
 // ============================================================================ SoundDialog
 
+namespace {
+// Speed slider is logarithmic: 0..1000 -> 0.1x..5x, 1x at ~589.
+constexpr double kSpeedSpan = 50.0; // 5.0 / 0.1
+int speedToSlider(double s) { return int(std::lround(1000.0 * std::log(s / kMinSpeed) / std::log(kSpeedSpan))); }
+double sliderToSpeed(int v) { return kMinSpeed * std::pow(kSpeedSpan, v / 1000.0); }
+QString secs(double s) { return QString::number(s, 'f', s < 10 ? 2 : 1) + " s"; }
+} // namespace
+
 SoundDialog::SoundDialog(App& app, const QString& id, QWidget* parent) : QDialog(parent), app_(app), id_(id) {
     const SoundEntry* e = app.library().find(id);
+    const RenderSettings rs = e ? e->render : RenderSettings{};
     setWindowTitle("Edit sound");
     auto* lay = new QVBoxLayout(this);
-    auto* form = new QFormLayout;
-    name_ = new QLineEdit(e ? e->title : QString());
-    form->addRow("Name", name_);
-    image_ = new ImagePicker(e ? e->image : QString());
-    form->addRow("Image", image_);
+    lay->setSpacing(10);
 
+    // ---- name + image
+    auto* top = new QFormLayout;
+    name_ = new QLineEdit(e ? e->title : QString());
+    top->addRow("Name", name_);
+    image_ = new ImagePicker(e ? e->image : QString());
+    top->addRow("Image", image_);
+    lay->addLayout(top);
+
+    // ---- trim
+    auto* trimBox = new QGroupBox("Trim");
+    auto* tl = new QVBoxLayout(trimBox);
+    wave_ = new WaveformView;
+    wave_->setSource(app.source(id));
+    wave_->setRange(rs.start, rs.end);
+    wave_->setToolTip("Drag the handles to choose the part that plays.\n"
+                      "The file itself is never changed; Reset brings the rest back.");
+    tl->addWidget(wave_);
     auto* trimRow = new QHBoxLayout;
-    trim_ = new QSlider(Qt::Horizontal);
-    trim_->setRange(-24, 12);
-    trim_->setValue(e ? int(e->trimDb) : 0);
-    auto* trimVal = new QLabel(QString("%1 dB").arg(trim_->value()));
-    trimVal->setMinimumWidth(48);
-    connect(trim_, &QSlider::valueChanged, trimVal, [trimVal](int v) { trimVal->setText(QString("%1 dB").arg(v)); });
-    trimRow->addWidget(trim_, 1);
-    trimRow->addWidget(trimVal);
-    form->addRow("Volume", trimRow);
+    trimInfo_ = new QLabel;
+    trimInfo_->setObjectName("dimText");
+    auto* resetTrim = new QPushButton("Reset trim");
+    trimRow->addWidget(trimInfo_, 1);
+    trimRow->addWidget(resetTrim);
+    tl->addLayout(trimRow);
+    lay->addWidget(trimBox);
+
+    // ---- speed + volume + mode
+    auto* playBox = new QGroupBox("Playback");
+    auto* pf = new QFormLayout(playBox);
+    auto* speedRow = new QHBoxLayout;
+    speed_ = new QSlider(Qt::Horizontal);
+    speed_->setRange(0, 1000);
+    speedVal_ = new QLabel;
+    speedVal_->setMinimumWidth(52);
+    speedRow->addWidget(speed_, 1);
+    speedRow->addWidget(speedVal_);
+    for (double q : {0.5, 1.0, 2.0}) {
+        auto* b = new QPushButton(QString::number(q) + "×");
+        b->setMinimumWidth(b->fontMetrics().horizontalAdvance(b->text()) + 26);
+        connect(b, &QPushButton::clicked, this, [this, q] { setSpeed(q); });
+        speedRow->addWidget(b);
+    }
+    pf->addRow("Speed", speedRow);
+    pitch_ = new QCheckBox("Pitch follows speed (tape style: faster = higher)");
+    pitch_->setToolTip("Off: the speed changes but the pitch stays the same (time-stretch).\n"
+                       "On: like speeding up a tape, pitch goes up with speed.");
+    pitch_->setChecked(!rs.keepPitch);
+    pf->addRow("", pitch_);
+
+    auto* volRow = new QHBoxLayout;
+    volume_ = new QSlider(Qt::Horizontal);
+    volume_->setRange(-30, 12);
+    volume_->setValue(e ? int(std::lround(e->volumeDb)) : 0);
+    volumeVal_ = new QLabel;
+    volumeVal_->setMinimumWidth(52);
+    auto* volReset = new QPushButton("0 dB");
+    volReset->setFixedWidth(52);
+    volRow->addWidget(volume_, 1);
+    volRow->addWidget(volumeVal_);
+    volRow->addWidget(volReset);
+    pf->addRow("Volume", volRow);
 
     mode_ = new QComboBox;
     mode_->addItem("Play once (press again restarts)", int(PlayMode::Restart));
@@ -289,7 +347,7 @@ SoundDialog::SoundDialog(App& app, const QString& id, QWidget* parent) : QDialog
     mode_->addItem("Play while held", int(PlayMode::Hold));
     mode_->addItem("Loop until pressed again", int(PlayMode::ToggleLoop));
     mode_->setCurrentIndex(std::max(0, mode_->findData(int(e ? e->mode : PlayMode::Restart))));
-    form->addRow("Play mode", mode_);
+    pf->addRow("Play mode", mode_);
 
     QString info = app.clipInfo(id);
     if (e && !e->sourceUrl.isEmpty())
@@ -297,27 +355,104 @@ SoundDialog::SoundDialog(App& app, const QString& id, QWidget* parent) : QDialog
     auto* infoL = new QLabel(info);
     infoL->setOpenExternalLinks(true);
     infoL->setObjectName("dimText");
-    form->addRow("", infoL);
-    lay->addLayout(form);
+    pf->addRow("", infoL);
+    lay->addWidget(playBox);
 
+    // ---- buttons
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
     auto* preview = buttons->addButton("▶  Preview", QDialogButtonBox::ActionRole);
-    preview->setToolTip("Plays in your headphones only (applies the volume after saving).");
-    connect(preview, &QPushButton::clicked, this, [this] { app_.previewSound(id_); });
+    preview->setToolTip("Plays your current edits in your headphones only (Space).");
+    preview->setShortcut(Qt::Key_Space);
+    auto* stop = buttons->addButton("■", QDialogButtonBox::ActionRole);
+    stop->setToolTip("Stop preview");
+    stop->setFixedWidth(40);
+    auto* resetAll = buttons->addButton("Reset all", QDialogButtonBox::ResetRole);
+    resetAll->setToolTip("Full length, normal speed, 0 dB");
+    lay->addWidget(buttons);
+
+    setSpeed(rs.speed);
+    connect(speed_, &QSlider::valueChanged, this, [this] { updateLabels(); });
+    connect(volume_, &QSlider::valueChanged, this, [this] { updateLabels(); });
+    connect(pitch_, &QCheckBox::toggled, this, [this] { updateLabels(); });
+    connect(wave_, &WaveformView::rangeChanged, this, [this] { updateLabels(); });
+    connect(resetTrim, &QPushButton::clicked, this, [this] { wave_->setRange(0, 0); updateLabels(); });
+    connect(volReset, &QPushButton::clicked, this, [this] { volume_->setValue(0); });
+    connect(resetAll, &QPushButton::clicked, this, [this] {
+        wave_->setRange(0, 0);
+        setSpeed(1.0);
+        pitch_->setChecked(false);
+        volume_->setValue(0);
+    });
+    connect(preview, &QPushButton::clicked, this, [this] {
+        previewStart_ = wave_->start();
+        previewEnd_ = wave_->end();
+        app_.previewRender(id_, settings(), float(volume_->value()));
+    });
+    connect(stop, &QPushButton::clicked, this, [this] { app_.stopAll(); });
     connect(buttons, &QDialogButtonBox::accepted, this, &SoundDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    lay->addWidget(buttons);
-    resize(440, sizeHint().height());
+
+    // Waveform arrives late if the sound is still loading; playhead follows the preview.
+    timer_ = new QTimer(this);
+    connect(timer_, &QTimer::timeout, this, &SoundDialog::tick);
+    timer_->start(33);
+    updateLabels();
+    resize(600, sizeHint().height());
+}
+
+void SoundDialog::setSpeed(double s) {
+    speed_->setValue(speedToSlider(std::clamp(s, kMinSpeed, kMaxSpeed)));
+    updateLabels();
+}
+
+RenderSettings SoundDialog::settings() const {
+    RenderSettings r;
+    const double dur = wave_->duration();
+    r.start = wave_->start() > 0.0005 ? wave_->start() : 0.0;
+    r.end = (dur > 0 && wave_->end() < dur - 0.0005) ? wave_->end() : 0.0; // 0 = to the end
+    double sp = sliderToSpeed(speed_->value());
+    if (std::fabs(sp - 1.0) < 0.02) sp = 1.0; // snap to exactly 1x
+    r.speed = std::round(sp * 100.0) / 100.0;
+    r.keepPitch = !pitch_->isChecked();
+    return r;
+}
+
+void SoundDialog::updateLabels() {
+    const RenderSettings r = settings();
+    speedVal_->setText(QString::number(r.speed, 'f', 2) + "×");
+    volumeVal_->setText(QString("%1 dB").arg(volume_->value()));
+    pitch_->setEnabled(r.speed != 1.0);
+    const double len = wave_->end() - wave_->start();
+    QString t = QString("%1 → %2   ·   %3").arg(secs(wave_->start()), secs(wave_->end()), secs(len));
+    if (r.speed != 1.0) t += QString(" (plays %1 at %2×)").arg(secs(len / r.speed)).arg(r.speed);
+    if (wave_->duration() > 0 && len < wave_->duration() - 0.001) t += "   ·   trimmed, original kept";
+    trimInfo_->setText(wave_->duration() > 0 ? t : QString("Loading waveform…"));
+}
+
+void SoundDialog::tick() {
+    if (wave_->duration() <= 0) {
+        if (auto src = app_.source(id_)) {
+            const SoundEntry* e = app_.library().find(id_);
+            wave_->setSource(src);
+            if (e) wave_->setRange(e->render.start, e->render.end);
+            updateLabels();
+        }
+    }
+    float p = app_.engine().slotProgress(app_.previewSlot());
+    wave_->setPlayhead(p >= 0 ? previewStart_ + p * (previewEnd_ - previewStart_) : -1.0);
 }
 
 void SoundDialog::accept() {
     const SoundEntry* e = app_.library().find(id_);
     if (!e) { QDialog::accept(); return; }
+    const RenderSettings now = settings(), was = e->render;
     if (name_->text().trimmed() != e->title) app_.rename(id_, name_->text());
-    if (float(trim_->value()) != e->trimDb) app_.setTrim(id_, float(trim_->value()));
+    if (float(volume_->value()) != e->volumeDb) app_.setVolume(id_, float(volume_->value()));
     PlayMode m = PlayMode(mode_->currentData().toInt());
     if (m != e->mode) app_.setMode(id_, m);
     if (image_->changed()) app_.setImage(id_, image_->path());
+    if (now.start != was.start || now.end != was.end || now.speed != was.speed || now.keepPitch != was.keepPitch)
+        app_.setRender(id_, now);
     QDialog::accept();
 }
 

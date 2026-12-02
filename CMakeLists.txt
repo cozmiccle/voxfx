@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(voxfx VERSION 0.1.2 LANGUAGES CXX)
+project(voxfx VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,7 @@ set(CMAKE_AUTORCC ON)
 add_library(voxfx_core STATIC
   src/dsp/rnnoise_wrap.cpp
   src/dsp/voice_chain.cpp
+  src/dsp/time_stretch.cpp
   src/sfx/clip_loader.cpp
   src/sfx/voice_pool.cpp
   src/sfx/recorder.cpp
@@ -68,6 +69,7 @@ if(VOXFX_BUILD_GUI)
     src/ui/theme.cpp
     src/ui/pad_grid.cpp
     src/ui/sound_dialogs.cpp
+    src/ui/waveform_view.cpp
     packaging/voxfx.qrc
   )
   target_compile_definitions(voxfx PRIVATE VOXFX_VERSION="${PROJECT_VERSION}")
@@ -104,6 +106,7 @@ if(VOXFX_BUILD_TESTS)
     tests/test_link_resolver.cpp
     tests/test_clip_loader.cpp
     tests/test_recorder.cpp
+    tests/test_render.cpp
   )
   target_link_libraries(voxfx_tests PRIVATE voxfx_core Catch2::Catch2WithMain)
   target_compile_definitions(voxfx_tests PRIVATE
